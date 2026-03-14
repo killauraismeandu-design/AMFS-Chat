@@ -1,0 +1,293 @@
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+
+<script>
+
+// Firebase config (ВСТАВЬ СВОИ ДАННЫЕ)
+var firebaseConfig = {
+apiKey: "YOUR_API_KEY",
+authDomain: "YOUR_PROJECT.firebaseapp.com",
+databaseURL: "YOUR_DATABASE_URL",
+projectId: "YOUR_PROJECT"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+// Основные переменные
+const messagesArea = document.getElementById('messagesArea');
+const messageInput = document.getElementById('messageInput');
+const sendButton = document.getElementById('sendButton');
+const cooldownTimer = document.getElementById('cooldownTimer');
+
+// Админские переменные
+const adminHeader = document.getElementById('adminHeader');
+const adminPanel = document.getElementById('adminPanel');
+const adminPassword = document.getElementById('adminPassword');
+const adminLoginBtn = document.getElementById('adminLoginBtn');
+const adminClearBtn = document.getElementById('adminClearBtn');
+const adminStatus = document.getElementById('adminStatus');
+
+const ADMIN_PASSWORD = "134082579";
+
+let isAdmin = false;
+let messages = [];
+
+let lastMessageTime = 0;
+const COOLDOWN_SECONDS = 10;
+let cooldownInterval = null;
+
+displayMessages();
+updateCooldownStatus();
+
+// события
+sendButton.addEventListener('click', sendMessage);
+messageInput.addEventListener('keypress', (e)=>{
+if(e.key==='Enter') sendMessage();
+});
+
+adminHeader.addEventListener('click',()=>{
+adminPanel.classList.toggle('show');
+});
+
+adminLoginBtn.addEventListener('click',adminLogin);
+adminPassword.addEventListener('keypress',(e)=>{
+if(e.key==='Enter') adminLogin();
+});
+
+adminClearBtn.addEventListener('click',adminClearChat);
+
+
+// загрузка сообщений из базы
+db.ref("messages").on("value",(snapshot)=>{
+
+messages=[];
+
+snapshot.forEach(child=>{
+messages.push(child.val());
+});
+
+displayMessages();
+
+});
+
+
+function adminLogin(){
+
+const enteredPassword=adminPassword.value.trim();
+
+if(enteredPassword===ADMIN_PASSWORD){
+
+isAdmin=true;
+adminClearBtn.disabled=false;
+
+adminStatus.textContent="✅ Вы вошли как администратор";
+adminStatus.style.color="#28a745";
+
+addSystemMessage("🛡️ Администратор в сети");
+
+}else{
+
+adminStatus.textContent="❌ Неверный пароль";
+adminStatus.style.color="#dc3545";
+
+}
+
+adminPassword.value="";
+}
+
+
+function adminClearChat(){
+
+if(!isAdmin){
+alert("Только администратор");
+return;
+}
+
+if(confirm("Очистить чат?")){
+
+db.ref("messages").remove();
+messages=[];
+displayMessages();
+
+addSystemMessage("🧹 Чат был очищен администратором");
+
+}
+
+}
+
+
+function addSystemMessage(text){
+
+const msg={
+text:text,
+time:new Date().toLocaleTimeString('ru-RU',{
+hour:'2-digit',
+minute:'2-digit',
+second:'2-digit'
+}),
+timestamp:Date.now(),
+isSystem:true
+};
+
+db.ref("messages").push(msg);
+
+}
+
+
+function sendMessage(){
+
+const text=messageInput.value.trim();
+
+if(!text){
+alert("Напиши что-нибудь!");
+return;
+}
+
+if(!canSendMessage()){
+
+const secondsLeft=getSecondsLeft();
+alert("Подожди "+secondsLeft+" секунд!");
+return;
+
+}
+
+const message={
+
+text:text,
+
+time:new Date().toLocaleTimeString('ru-RU',{
+hour:'2-digit',
+minute:'2-digit',
+second:'2-digit'
+}),
+
+timestamp:Date.now()
+
+};
+
+db.ref("messages").push(message);
+
+messageInput.value="";
+
+lastMessageTime=Date.now();
+
+updateCooldownStatus();
+
+}
+
+
+function canSendMessage(){
+
+if(lastMessageTime===0) return true;
+
+const secondsPassed=(Date.now()-lastMessageTime)/1000;
+
+return secondsPassed>=COOLDOWN_SECONDS;
+
+}
+
+
+function getSecondsLeft(){
+
+if(lastMessageTime===0) return 0;
+
+const secondsPassed=(Date.now()-lastMessageTime)/1000;
+
+return Math.max(0,Math.ceil(COOLDOWN_SECONDS-secondsPassed));
+
+}
+
+
+function updateCooldownStatus(){
+
+if(cooldownInterval) clearInterval(cooldownInterval);
+
+function update(){
+
+const secondsLeft=getSecondsLeft();
+
+if(secondsLeft>0){
+
+sendButton.disabled=true;
+messageInput.disabled=true;
+
+cooldownTimer.textContent="⏳ Подожди "+secondsLeft+" сек.";
+cooldownTimer.classList.add("active");
+
+}else{
+
+sendButton.disabled=false;
+messageInput.disabled=false;
+
+cooldownTimer.textContent="✅ Можно писать";
+cooldownTimer.classList.remove("active");
+
+}
+
+}
+
+update();
+
+if(getSecondsLeft()>0){
+cooldownInterval=setInterval(update,100);
+}
+
+}
+
+
+function displayMessages(){
+
+if(messages.length===0){
+
+messagesArea.innerHTML='<div style="text-align:center;color:#999;margin-top:20px;">👋 Пока нет сообщений</div>';
+return;
+
+}
+
+let html="";
+
+messages.forEach(msg=>{
+
+if(msg.isSystem){
+
+html+=`
+<div class="message" style="background:#e3f2fd;border-left:3px solid #4a90e2;">
+<div class="message-anonymous">🔰 Система</div>
+<div class="message-text">${escapeHtml(msg.text)}</div>
+<div class="message-time">${msg.time}</div>
+</div>
+`;
+
+}else{
+
+html+=`
+<div class="message">
+<div class="message-anonymous">👤 Аноним</div>
+<div class="message-text">${escapeHtml(msg.text)}</div>
+<div class="message-time">${msg.time}</div>
+</div>
+`;
+
+}
+
+});
+
+messagesArea.innerHTML=html;
+
+messagesArea.scrollTop=messagesArea.scrollHeight;
+
+}
+
+
+function escapeHtml(text){
+
+const div=document.createElement("div");
+
+div.textContent=text;
+
+return div.innerHTML;
+
+}
+
+</script>
